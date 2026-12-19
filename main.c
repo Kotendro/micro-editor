@@ -6,11 +6,16 @@
 
 #define BACKSPACE "\x7f"
 #define ENTER "\xD"
+#define ARROW_UP "\x1b\x5b\x41" // r [27|91|65|0] sym=3
+#define ARROW_DOWN "\x1b\x5b\x42" // r [27|91|66|0] sym=3
+#define ARROW_RIGHT "\x1b\x5b\x43" // r [27|91|67|0] sym=3
+#define ARROW_LEFT "\x1b\x5b\x44" // r [27|91|68|0] sym=3
+
 
 
 typedef struct {
     char (*symbols)[4];
-    int count;
+    int len;
     int capacity;
 } Row;
 
@@ -44,7 +49,7 @@ void Editor_init(Editor* editor)
     Row* row = malloc(sizeof(Row));
     row->symbols = NULL;
     row->capacity = 0;
-    row->count = 0;
+    row->len = 0;
     
     editor->rows.items = row;
     editor->rows.capacity = 1;
@@ -55,8 +60,32 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
 {
     Rows* rows = &editor->rows;
 
+    /* Arrow-Up */
+    if (strncmp(ARROW_UP, buffer, buffer_size) == 0)
+    {
+        if (editor->cursor_y > 0) {
+            editor->cursor_y -= 1;
+        }
+    }
+    /* Arrow-Down */
+    else if (strncmp(ARROW_DOWN, buffer, buffer_size) == 0)
+    {
+        if (editor->cursor_y < rows->count) {
+            editor->cursor_y += 1;
+        }
+    }
+    /* Arrow-Left */
+    else if (strncmp(ARROW_LEFT, buffer, buffer_size) == 0)
+    {
+        ;
+    }
+    /* Arrow-Right */
+    else if (strncmp(ARROW_RIGHT, buffer, buffer_size) == 0)
+    {
+        ;
+    }
     /* Enter */
-    if (strncmp(ENTER, buffer, buffer_size) == 0)
+    else if (strncmp(ENTER, buffer, buffer_size) == 0)
     {   
         if (rows->count >= rows->capacity) {
             if (rows->capacity == 0) {
@@ -66,27 +95,45 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
             }
             rows->items = realloc(rows->items, sizeof(*rows->items) * rows->capacity);
         }
-        rows->count += 1;
-        editor->cursor_y += 1;
 
-        Row* row = &rows->items[editor->cursor_y];
-        row->count = 0;
+        int insert_at = editor->cursor_y+1;
+        if (editor->cursor_y < rows->count-1) {
+            // Смещаем все строки для вставки промежуточной
+            memmove(
+                &rows->items[insert_at+1],
+                &rows->items[insert_at],
+                (rows->count - insert_at) * sizeof(Row)
+            );            
+        } 
+        Row* row = &rows->items[insert_at];
+        row->symbols = NULL;
+        row->len = 0;
         row->capacity = 0;
+        
+        rows->count += 1;
+        editor->cursor_y = insert_at;
     }
     /* Delete */
     else if (strncmp(BACKSPACE, buffer, buffer_size) == 0)
     {
         Row* row = &rows->items[editor->cursor_y];
         
-        if (row->count <= 0) {
+        if (row->len <= 0) {
             if (rows->count > 1) {
-                // TODO?: data erase
+                // Смещаем все строки после удаления промежуточной
+                if (editor->cursor_y < rows->count-1) {
+                    int delete_at = editor->cursor_y;
+                    memmove(
+                        &rows->items[delete_at],
+                        &rows->items[delete_at+1],
+                        (rows->count - delete_at-1) * sizeof(Row)
+                    );
+                }
                 rows->count -= 1;
                 editor->cursor_y -= 1;
             }
         } else {
-            // TODO?: data erase
-            row->count -= 1;
+            row->len -= 1;
         }
     }
     /* Default */
@@ -94,7 +141,7 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
     {    
         Row* row = &rows->items[editor->cursor_y];
         
-        if (row->count >= row->capacity) {
+        if (row->len >= row->capacity) {
             if (row->capacity == 0) {
                 row->capacity = 8;
             } else {
@@ -102,18 +149,19 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
             }
             row->symbols = realloc(row->symbols, sizeof(*row->symbols) * row->capacity);
         }
-        memcpy(row->symbols[row->count], buffer, buffer_size);
-        row->count += 1;
+        memcpy(row->symbols[row->len], buffer, buffer_size);
+        row->len += 1;
         // printf("w [%d|%d|%d|%d]\n\r", row->symbols[row->count][0], row->symbols[row->count][1], row->symbols[row->count][2], row->symbols[row->count][3]);
     }
 
     write(STDOUT_FILENO, "\x1b[2J\r", 5);
     for (int i=0; i<rows->count; i++) {
         Row* row = &rows->items[i];        
-        write(STDOUT_FILENO, row->symbols, row->count*buffer_size);
+        write(STDOUT_FILENO, row->symbols, row->len*buffer_size);
         if (i+1<rows->count)
             write(STDOUT_FILENO, "\n\r", 2);
     }
+    write(STDOUT_FILENO, "\x1b[0;0f",6);    
     
 }
 
@@ -134,8 +182,7 @@ int main()
     Termios termius;
     Termius_rawMode(&termius);
 
-
-    printf("start\n\r");
+    write(STDOUT_FILENO, "\x1b[2J\r \x1b[0;0f", 12); // Очистить и переместить курсор
     char buffer[4];
     while (1)
     {
