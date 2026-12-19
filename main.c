@@ -11,7 +11,10 @@
 #define ARROW_RIGHT "\x1b\x5b\x43" // r [27|91|67|0] sym=3
 #define ARROW_LEFT "\x1b\x5b\x44" // r [27|91|68|0] sym=3
 
-
+typedef struct {
+    char* items;
+    int len;
+} Frame;
 
 typedef struct {
     char (*symbols)[4];
@@ -41,6 +44,24 @@ void Termius_rawMode(Termios* t)
     tcsetattr(STDIN_FILENO, TCSAFLUSH, t);
 }
 
+void Frame_init(Frame* frame)
+{
+    frame->items = NULL;
+    frame->len = 0;
+}
+void Frame_free(Frame* frame)
+{
+    free(frame->items);
+}
+
+void Frame_append(Frame* frame, char* buffer, int buffer_size)
+{
+    frame->items = realloc(frame->items, sizeof(*frame->items) * (frame->len + buffer_size));
+    
+    memcpy(&frame->items[frame->len], buffer, buffer_size);
+    frame->len += buffer_size;
+}
+
 void Editor_init(Editor* editor)
 {
     editor->cursor_x = 0;
@@ -56,36 +77,36 @@ void Editor_init(Editor* editor)
     editor->rows.count = 1;
 }
 
-void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
+void Editor_processInput(Editor* editor, char* input, int input_size)
 {
     Rows* rows = &editor->rows;
 
     /* Arrow-Up */
-    if (strncmp(ARROW_UP, buffer, buffer_size) == 0)
+    if (strncmp(ARROW_UP, input, input_size) == 0)
     {
         if (editor->cursor_y > 0) {
             editor->cursor_y -= 1;
         }
     }
     /* Arrow-Down */
-    else if (strncmp(ARROW_DOWN, buffer, buffer_size) == 0)
+    else if (strncmp(ARROW_DOWN, input, input_size) == 0)
     {
-        if (editor->cursor_y < rows->count) {
+        if (editor->cursor_y < rows->count-1) {
             editor->cursor_y += 1;
         }
     }
     /* Arrow-Left */
-    else if (strncmp(ARROW_LEFT, buffer, buffer_size) == 0)
+    else if (strncmp(ARROW_LEFT, input, input_size) == 0)
     {
         ;
     }
     /* Arrow-Right */
-    else if (strncmp(ARROW_RIGHT, buffer, buffer_size) == 0)
+    else if (strncmp(ARROW_RIGHT, input, input_size) == 0)
     {
         ;
     }
     /* Enter */
-    else if (strncmp(ENTER, buffer, buffer_size) == 0)
+    else if (strncmp(ENTER, input, input_size) == 0)
     {   
         if (rows->count >= rows->capacity) {
             if (rows->capacity == 0) {
@@ -114,7 +135,7 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
         editor->cursor_y = insert_at;
     }
     /* Delete */
-    else if (strncmp(BACKSPACE, buffer, buffer_size) == 0)
+    else if (strncmp(BACKSPACE, input, input_size) == 0)
     {
         Row* row = &rows->items[editor->cursor_y];
         
@@ -149,20 +170,31 @@ void Editor_processInput(Editor* editor, char* buffer, int buffer_size)
             }
             row->symbols = realloc(row->symbols, sizeof(*row->symbols) * row->capacity);
         }
-        memcpy(row->symbols[row->len], buffer, buffer_size);
+        memcpy(row->symbols[row->len], input, input_size);
         row->len += 1;
         // printf("w [%d|%d|%d|%d]\n\r", row->symbols[row->count][0], row->symbols[row->count][1], row->symbols[row->count][2], row->symbols[row->count][3]);
     }
 
-    write(STDOUT_FILENO, "\x1b[2J\r", 5);
+    Frame frame;
+    Frame_init(&frame);
+
+    Frame_append(&frame, "\x1b[2J\x1b[0;0f", 11);
     for (int i=0; i<rows->count; i++) {
-        Row* row = &rows->items[i];        
-        write(STDOUT_FILENO, row->symbols, row->len*buffer_size);
+        Row* row = &rows->items[i];
+        Frame_append(&frame, (char*)row->symbols, row->len * sizeof(*row->symbols));
         if (i+1<rows->count)
-            write(STDOUT_FILENO, "\n\r", 2);
+            Frame_append(&frame, "\r\n", 2);
     }
-    write(STDOUT_FILENO, "\x1b[0;0f",6);    
     
+    char buffer[32];
+    int sym_read = snprintf(
+        buffer, sizeof(buffer),
+        "\x1b[%d;%df", editor->cursor_y+1, editor->cursor_x+1 
+    );
+    Frame_append(&frame, buffer, sym_read);
+    
+    write(STDOUT_FILENO, frame.items, frame.len);
+    Frame_free(&frame);
 }
 
 /*
