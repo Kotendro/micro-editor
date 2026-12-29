@@ -86,6 +86,11 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     {
         if (editor->cursor_y > 0) {
             editor->cursor_y -= 1;
+
+            Row* row = &rows->items[editor->cursor_y];
+            if (editor->cursor_x > row->len) {
+                editor->cursor_x = row->len;
+            }
         }
     }
     /* Arrow-Down */
@@ -93,17 +98,28 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     {
         if (editor->cursor_y < rows->count-1) {
             editor->cursor_y += 1;
+            
+            Row* row = &rows->items[editor->cursor_y];
+            if (editor->cursor_x > row->len) {
+                editor->cursor_x = row->len;
+            }
         }
     }
     /* Arrow-Left */
     else if (strncmp(ARROW_LEFT, input, input_size) == 0)
     {
-        ;
+        if (editor->cursor_x > 0) {
+            editor->cursor_x -= 1;
+        }
     }
     /* Arrow-Right */
     else if (strncmp(ARROW_RIGHT, input, input_size) == 0)
     {
-        ;
+        Row* row = &rows->items[editor->cursor_y];
+
+        if (editor->cursor_x <= row->len-1) {
+            editor->cursor_x += 1;
+        }
     }
     /* Enter */
     else if (strncmp(ENTER, input, input_size) == 0)
@@ -133,6 +149,7 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         
         rows->count += 1;
         editor->cursor_y = insert_at;
+        editor->cursor_x = 0;
     }
     /* Delete */
     else if (strncmp(BACKSPACE, input, input_size) == 0)
@@ -151,10 +168,24 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
                     );
                 }
                 rows->count -= 1;
-                editor->cursor_y -= 1;
+                if (editor->cursor_y > 0) editor->cursor_y -= 1;                
+
+                Row* row = &rows->items[editor->cursor_y];
+                editor->cursor_x = row->len;
             }
-        } else {
+        } else if (editor->cursor_x > 0) {
+            
+            if (editor->cursor_x < row->len) {
+                // Сместить все символы влево
+                memmove(
+                    &row->symbols[editor->cursor_x-1],
+                    &row->symbols[editor->cursor_x],
+                    (row->len - editor->cursor_x) * sizeof(*row->symbols)
+                );
+            }
+            
             row->len -= 1;
+            editor->cursor_x -= 1;
         }
     }
     /* Default */
@@ -170,8 +201,18 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
             }
             row->symbols = realloc(row->symbols, sizeof(*row->symbols) * row->capacity);
         }
-        memcpy(row->symbols[row->len], input, input_size);
+        
+        if (editor->cursor_x < row->len) {
+            // Сместить все символы вправо
+            memmove(
+                &row->symbols[editor->cursor_x+1],
+                &row->symbols[editor->cursor_x],
+                (row->len - editor->cursor_x) * sizeof(*row->symbols)
+            );
+        }
+        memcpy(row->symbols[editor->cursor_x], input, input_size);
         row->len += 1;
+        editor->cursor_x += 1;
         // printf("w [%d|%d|%d|%d]\n\r", row->symbols[row->count][0], row->symbols[row->count][1], row->symbols[row->count][2], row->symbols[row->count][3]);
     }
 
@@ -214,7 +255,7 @@ int main()
     Termios termius;
     Termius_rawMode(&termius);
 
-    write(STDOUT_FILENO, "\x1b[2J\r \x1b[0;0f", 12); // Очистить и переместить курсор
+    write(STDOUT_FILENO, "\x1b[2J\x1b[0;0fSTARTED", 19);
     char buffer[4];
     while (1)
     {
