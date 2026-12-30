@@ -11,8 +11,8 @@
 #define ARROW_RIGHT "\x1b\x5b\x43"
 #define ARROW_LEFT "\x1b\x5b\x44"
 
-/* Релацируем динамический массив */
-#define _GrowDynamicArray(da) \
+
+#define _DynamicArray_insert(da, at, el, size) \
     do { \
         if (da->len >= da->capacity) { \
             if (da->capacity == 0) { \
@@ -22,7 +22,16 @@
             } \
             da->items = realloc(da->items, sizeof(*da->items) * da->capacity); \
         } \
+        memmove( \
+            &da->items[at+1], \
+            &da->items[at], \
+            (da->len - at) * sizeof(*da->items) \
+        ); \
+        memcpy(&da->items[at], el, size); \
+        da->len += 1; \
     } while(0)
+
+// #define _DynamicArray_cut(da, at)
 
 typedef struct {
     char* items;
@@ -70,7 +79,7 @@ void Frame_free(Frame* frame)
 void Frame_append(Frame* frame, char* buffer, int buffer_size)
 {
     frame->items = realloc(frame->items, sizeof(*frame->items) * (frame->len + buffer_size));
-    
+
     memcpy(&frame->items[frame->len], buffer, buffer_size);
     frame->len += buffer_size;
 }
@@ -84,7 +93,7 @@ void Editor_init(Editor* editor)
     row->items = NULL;
     row->capacity = 0;
     row->len = 0;
-    
+
     editor->rows.items = row;
     editor->rows.capacity = 1;
     editor->rows.len = 1;
@@ -111,7 +120,7 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     {
         if (editor->cursor_y < rows->len-1) {
             editor->cursor_y += 1;
-            
+
             Row* row = &rows->items[editor->cursor_y];
             if (editor->cursor_x > row->len) {
                 editor->cursor_x = row->len;
@@ -136,24 +145,11 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     }
     /* Enter */
     else if (strncmp(ENTER, input, input_size) == 0)
-    {   
-        _GrowDynamicArray(rows);
-
+    {
+        Row row = {0};
         int insert_at = editor->cursor_y+1;
-        if (editor->cursor_y < rows->len-1) {
-            // Смещаем все строки для вставки промежуточной
-            memmove(
-                &rows->items[insert_at+1],
-                &rows->items[insert_at],
-                (rows->len - insert_at) * sizeof(Row)
-            );            
-        } 
-        Row* row = &rows->items[insert_at];
-        row->items = NULL;
-        row->len = 0;
-        row->capacity = 0;
-        
-        rows->len += 1;
+        _DynamicArray_insert(rows, insert_at, &row, sizeof(row));
+
         editor->cursor_y = insert_at;
         editor->cursor_x = 0;
     }
@@ -161,7 +157,7 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     else if (strncmp(BACKSPACE, input, input_size) == 0)
     {
         Row* row = &rows->items[editor->cursor_y];
-        
+
         if (row->len <= 0) {
             if (rows->len > 1) {
                 // Смещаем все строки после удаления промежуточной
@@ -174,13 +170,13 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
                     );
                 }
                 rows->len -= 1;
-                if (editor->cursor_y > 0) editor->cursor_y -= 1;                
+                if (editor->cursor_y > 0) editor->cursor_y -= 1;
 
                 Row* row = &rows->items[editor->cursor_y];
                 editor->cursor_x = row->len;
             }
         } else if (editor->cursor_x > 0) {
-            
+
             if (editor->cursor_x < row->len) {
                 // Сместить все символы влево
                 memmove(
@@ -189,29 +185,18 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
                     (row->len - editor->cursor_x) * sizeof(*row->items)
                 );
             }
-            
+
             row->len -= 1;
             editor->cursor_x -= 1;
         }
     }
     /* Default */
     else
-    {    
+    {
         Row* row = &rows->items[editor->cursor_y];
-        _GrowDynamicArray(row);
-        
-        if (editor->cursor_x < row->len) {
-            // Сместить все символы вправо
-            memmove(
-                &row->items[editor->cursor_x+1],
-                &row->items[editor->cursor_x],
-                (row->len - editor->cursor_x) * sizeof(*row->items)
-            );
-        }
-        memcpy(row->items[editor->cursor_x], input, input_size);
-        row->len += 1;
+        _DynamicArray_insert(row, editor->cursor_x, input, input_size);
+
         editor->cursor_x += 1;
-        // printf("w [%d|%d|%d|%d]\n\r", row->symbols[row->count][0], row->symbols[row->count][1], row->symbols[row->count][2], row->symbols[row->count][3]);
     }
 
     Frame frame;
@@ -224,14 +209,14 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         if (i+1<rows->len)
             Frame_append(&frame, "\r\n", 2);
     }
-    
+
     char buffer[32];
     int sym_read = snprintf(
         buffer, sizeof(buffer),
-        "\x1b[%d;%df", editor->cursor_y+1, editor->cursor_x+1 
+        "\x1b[%d;%df", editor->cursor_y+1, editor->cursor_x+1
     );
     Frame_append(&frame, buffer, sym_read);
-    
+
     write(STDOUT_FILENO, frame.items, frame.len);
     Frame_free(&frame);
 }
@@ -259,7 +244,6 @@ int main()
     {
         int sym_read = read(STDIN_FILENO, &buffer, sizeof buffer);
         cleanBuffer(buffer, sizeof buffer, sym_read);
-        // printf("r [%d|%d|%d|%d] sym=%d\n\r", buffer[0], buffer[1], buffer[2], buffer[3], sym_read);
 
         Editor_processInput(&editor, buffer, sizeof buffer);
     }
