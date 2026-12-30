@@ -31,7 +31,15 @@
         da->len += 1; \
     } while(0)
 
-// #define _DynamicArray_cut(da, at)
+#define _DynamicArray_cut(da, at) \
+    do { \
+        memmove( \
+            &da->items[at], \
+            &da->items[at+1], \
+            (da->len - at-1) * sizeof(*da->items) \
+        ); \
+        da->len -= 1; \
+    } while(0)
 
 typedef struct {
     char* items;
@@ -158,19 +166,19 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     {
         Row* row = &rows->items[editor->cursor_y];
 
-        if (row->len <= 0) {
-            if (rows->len > 1) {
-                // Смещаем все строки после удаления промежуточной
-                if (editor->cursor_y < rows->len-1) {
-                    int delete_at = editor->cursor_y;
-                    memmove(
-                        &rows->items[delete_at],
-                        &rows->items[delete_at+1],
-                        (rows->len - delete_at-1) * sizeof(Row)
-                    );
-                }
-                rows->len -= 1;
-                if (editor->cursor_y > 0) editor->cursor_y -= 1;
+        if (row->len <= 0 && rows->len > 1) /* Удаляем строку */
+        {                
+            int delete_at = editor->cursor_y;
+            _DynamicArray_cut(rows, delete_at);
+            
+            if (editor->cursor_y > 0) editor->cursor_y -= 1;
+            Row* row = &rows->items[editor->cursor_y];
+            editor->cursor_x = row->len;
+        } 
+        else if (editor->cursor_x > 0) /* Смещаем символы в строке */
+        {
+            int delete_at = editor->cursor_x-1;
+            _DynamicArray_cut(row, delete_at);
 
                 Row* row = &rows->items[editor->cursor_y];
                 editor->cursor_x = row->len;
@@ -194,7 +202,8 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     else
     {
         Row* row = &rows->items[editor->cursor_y];
-        _DynamicArray_insert(row, editor->cursor_x, input, input_size);
+        int insert_at = editor->cursor_x;
+        _DynamicArray_insert(row, insert_at, input, input_size);
 
         editor->cursor_x += 1;
     }
