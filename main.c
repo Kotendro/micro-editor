@@ -3,6 +3,7 @@
 #include <termios.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #define BACKSPACE "\x7f"
 #define ENTER "\xD"
@@ -107,6 +108,21 @@ void Editor_init(Editor* editor)
     editor->rows.len = 1;
 }
 
+#define X_TO_END INT_MAX /* Переместить курсор по X в конец строки */
+void Editor_cursorSet(Editor* editor, int x, int y) {
+    int rows_len = editor->rows.len;
+    if (y > rows_len-1) 
+        y = rows_len-1;    
+    if (y >= 0) 
+        editor->cursor_y = y;
+
+    int row_len = editor->rows.items[editor->cursor_y].len;
+    if (x > row_len)
+        x = row_len;
+    if (x >= 0) 
+        editor->cursor_x = x;
+}
+
 void Editor_processInput(Editor* editor, char* input, int input_size)
 {
     Rows* rows = &editor->rows;
@@ -114,42 +130,38 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     /* Arrow-Up */
     if (strncmp(ARROW_UP, input, input_size) == 0)
     {
-        if (editor->cursor_y > 0) {
-            editor->cursor_y -= 1;
-
-            Row* row = &rows->items[editor->cursor_y];
-            if (editor->cursor_x > row->len) {
-                editor->cursor_x = row->len;
-            }
-        }
+        Editor_cursorSet(
+            editor,
+            editor->cursor_x,
+            editor->cursor_y-1
+        );
     }
     /* Arrow-Down */
     else if (strncmp(ARROW_DOWN, input, input_size) == 0)
     {
-        if (editor->cursor_y < rows->len-1) {
-            editor->cursor_y += 1;
-
-            Row* row = &rows->items[editor->cursor_y];
-            if (editor->cursor_x > row->len) {
-                editor->cursor_x = row->len;
-            }
-        }
+        Editor_cursorSet(
+            editor,
+            editor->cursor_x,
+            editor->cursor_y+1
+        );
     }
     /* Arrow-Left */
     else if (strncmp(ARROW_LEFT, input, input_size) == 0)
     {
-        if (editor->cursor_x > 0) {
-            editor->cursor_x -= 1;
-        }
+        Editor_cursorSet(
+            editor,
+            editor->cursor_x-1,
+            editor->cursor_y
+        );
     }
     /* Arrow-Right */
     else if (strncmp(ARROW_RIGHT, input, input_size) == 0)
     {
-        Row* row = &rows->items[editor->cursor_y];
-
-        if (editor->cursor_x <= row->len-1) {
-            editor->cursor_x += 1;
-        }
+        Editor_cursorSet(
+            editor,
+            editor->cursor_x+1,
+            editor->cursor_y
+        );
     }
     /* Enter */
     else if (strncmp(ENTER, input, input_size) == 0)
@@ -158,8 +170,11 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         int insert_at = editor->cursor_y+1;
         _DynamicArray_insert(rows, insert_at, &row, sizeof(row));
 
-        editor->cursor_y = insert_at;
-        editor->cursor_x = 0;
+        Editor_cursorSet(
+            editor,
+            0,
+            insert_at
+        );
     }
     /* Delete */
     else if (strncmp(BACKSPACE, input, input_size) == 0)
@@ -170,32 +185,23 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         {                
             int delete_at = editor->cursor_y;
             _DynamicArray_cut(rows, delete_at);
-            
-            if (editor->cursor_y > 0) editor->cursor_y -= 1;
-            Row* row = &rows->items[editor->cursor_y];
-            editor->cursor_x = row->len;
+
+            Editor_cursorSet(
+                editor,
+                X_TO_END,
+                editor->cursor_y-1
+            );
         } 
         else if (editor->cursor_x > 0) /* Смещаем символы в строке */
         {
             int delete_at = editor->cursor_x-1;
             _DynamicArray_cut(row, delete_at);
 
-                Row* row = &rows->items[editor->cursor_y];
-                editor->cursor_x = row->len;
-            }
-        } else if (editor->cursor_x > 0) {
-
-            if (editor->cursor_x < row->len) {
-                // Сместить все символы влево
-                memmove(
-                    &row->items[editor->cursor_x-1],
-                    &row->items[editor->cursor_x],
-                    (row->len - editor->cursor_x) * sizeof(*row->items)
-                );
-            }
-
-            row->len -= 1;
-            editor->cursor_x -= 1;
+            Editor_cursorSet(
+                editor,
+                editor->cursor_x-1,
+                editor->cursor_y
+            );
         }
     }
     /* Default */
@@ -205,7 +211,11 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         int insert_at = editor->cursor_x;
         _DynamicArray_insert(row, insert_at, input, input_size);
 
-        editor->cursor_x += 1;
+        Editor_cursorSet(
+            editor,
+            editor->cursor_x+1,
+            editor->cursor_y
+        );
     }
 
     Frame frame;
