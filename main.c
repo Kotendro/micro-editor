@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <termios.h>
@@ -13,35 +14,61 @@
 #define ARROW_LEFT "\x1b\x5b\x44"
 
 
-#define _DynamicArray_insert(da, at, el, size) \
+#define _DynamicArray_insert(da_, at_, el_, el_size_) \
     do { \
-        if (da->len >= da->capacity) { \
-            if (da->capacity == 0) { \
-                da->capacity = 8; \
-            } else { \
-                da->capacity *= 2; \
-            } \
-            da->items = realloc(da->items, sizeof(*da->items) * da->capacity); \
+        if (da_->len >= da_->capacity) { \
+            if (da_->capacity == 0) \
+                da_->capacity = 8; \
+            while (da_->len >= da_->capacity)\
+                da_->capacity *= 2; \
+            da_->items = realloc(da_->items, sizeof(*da_->items) * da_->capacity); \
         } \
         memmove( \
-            &da->items[at+1], \
-            &da->items[at], \
-            (da->len - at) * sizeof(*da->items) \
+            &da_->items[at_+1], \
+            &da_->items[at_], \
+            (da_->len - at_) * sizeof(*da_->items) \
         ); \
-        memcpy(&da->items[at], el, size); \
-        da->len += 1; \
+        memcpy(&da_->items[at_], el_, el_size_); \
+        da_->len += 1; \
     } while(0)
-
-#define _DynamicArray_cut(da, at) \
+    
+#define _DynamicArray_delete(da_, at_, len_) \
     do { \
+        if (len_ + at_ > da_->len) abort(); \
         memmove( \
-            &da->items[at], \
-            &da->items[at+1], \
-            (da->len - at-1) * sizeof(*da->items) \
+            &da_->items[at_], \
+            &da_->items[at_+len_], \
+            (da_->len - at_-len_) * sizeof(*da_->items) \
         ); \
-        da->len -= 1; \
+        da_->len -= len_; \
     } while(0)
 
+/*
+ * Сохраняет удаленную часть da_ в переменной out_ того же типа
+ */
+#define _DynamicArray_cut(da_, at_, len_, out_) \
+    do { \
+        if (len_ + at_ > da_->len) abort(); \
+        \
+        out_->items = realloc(out_->items, sizeof(*da_->items) * len_);\
+        memcpy(&out_->items[0], &da_->items[at_], sizeof(*da_->items) * len_);\
+        out_->capacity = len_;\
+        out_->len = len_;\
+        \
+        memmove( \
+            &da_->items[at_], \
+            &da_->items[at_+len_], \
+            (da_->len - at_-len_) * sizeof(*da_->items) \
+        ); \
+        da_->len -= len_; \
+    } while(0)
+
+#define _DynamicArray_free(da_) \
+    do { \
+        free(da_->items); \
+        free(da_); \
+    } while(0) \
+    
 typedef struct {
     char* items;
     int len;
@@ -111,15 +138,15 @@ void Editor_init(Editor* editor)
 #define X_TO_END INT_MAX /* Переместить курсор по X в конец строки */
 void Editor_cursorSet(Editor* editor, int x, int y) {
     int rows_len = editor->rows.len;
-    if (y > rows_len-1) 
-        y = rows_len-1;    
-    if (y >= 0) 
+    if (y > rows_len-1)
+        y = rows_len-1;
+    if (y >= 0)
         editor->cursor_y = y;
 
     int row_len = editor->rows.items[editor->cursor_y].len;
     if (x > row_len)
         x = row_len;
-    if (x >= 0) 
+    if (x >= 0)
         editor->cursor_x = x;
 }
 
@@ -166,9 +193,15 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
     /* Enter */
     else if (strncmp(ENTER, input, input_size) == 0)
     {
-        Row row = {0};
+        Row* row = &editor->rows.items[editor->cursor_y];
+        int cut_at = editor->cursor_x;
+        int len = row->len - cut_at;
+
+        Row* cut = malloc(sizeof(Row));
+        _DynamicArray_cut(row, cut_at, len, cut);
+
         int insert_at = editor->cursor_y+1;
-        _DynamicArray_insert(rows, insert_at, &row, sizeof(row));
+        _DynamicArray_insert(rows, insert_at, cut, sizeof(*cut));
 
         Editor_cursorSet(
             editor,
@@ -182,20 +215,20 @@ void Editor_processInput(Editor* editor, char* input, int input_size)
         Row* row = &rows->items[editor->cursor_y];
 
         if (row->len <= 0 && rows->len > 1) /* Удаляем строку */
-        {                
+        {
             int delete_at = editor->cursor_y;
-            _DynamicArray_cut(rows, delete_at);
+            _DynamicArray_delete(rows, delete_at, 1);
 
             Editor_cursorSet(
                 editor,
                 X_TO_END,
                 editor->cursor_y-1
             );
-        } 
+        }
         else if (editor->cursor_x > 0) /* Смещаем символы в строке */
         {
             int delete_at = editor->cursor_x-1;
-            _DynamicArray_cut(row, delete_at);
+            _DynamicArray_delete(row, delete_at, 1);
 
             Editor_cursorSet(
                 editor,
